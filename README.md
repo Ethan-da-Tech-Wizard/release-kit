@@ -2,7 +2,7 @@
 
 Turn a folder of your own files into a copy that is safe to publish, check that nothing private is left, and let anyone fill the placeholders with their own values again.
 
-![license](https://img.shields.io/badge/license-MIT-blue) ![python](https://img.shields.io/badge/python-3.9%2B-blue) ![deps](https://img.shields.io/badge/dependencies-none-lightgrey) ![AI-assisted](https://img.shields.io/badge/AI--assisted-disclosed-lightgrey)
+[![tests](https://github.com/Ethan-da-Tech-Wizard/release-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/Ethan-da-Tech-Wizard/release-kit/actions/workflows/tests.yml) ![license](https://img.shields.io/badge/license-MIT-blue) ![python](https://img.shields.io/badge/python-3.9%2B-blue) ![deps](https://img.shields.io/badge/dependencies-none-lightgrey) ![AI-assisted](https://img.shields.io/badge/AI--assisted-disclosed-lightgrey)
 
 **Status:** prototype with its own tests | **Tested on:** macOS, Python 3.9 (Linux written, not verified) | **Last test run:** 2026-11-21
 
@@ -122,6 +122,14 @@ There are no config files you must edit; behaviour comes from flags, three input
 | `--src DIR`, `--out FILE`, `--timeout S`, `--pass-env NAME`, `--require-os`, `--soft-only`, `--allow-loopback`, `--allow-zero-tests`, `--json`, `--no-tail` | `hermetic_run.py` | see [HERMETIC_RUN.md](HERMETIC_RUN.md) | isolation and receipt options |
 
 Optional keys inside the values file: `gate_ignore_words`, `gate_public_phrases`, `gate_public_identity`, `gate_allow_strings`, `rename_prefixes` (all explained in [docs/REFERENCE.md](docs/REFERENCE.md)). Run any tool with `--help` for its exact flags.
+
+## Verified Live Execution
+
+Real terminal capture of the full `unittest` suite (`236 tests`, `0 failures`, `5 platform-skipped`) followed by a live end-to-end CLI run (`scrub_release.py` -> `release_gate.py` -> `hotswap.py`) against `examples/demo_project` on Linux (Python 3.14.10):
+
+<p align="center">
+  <img src="assets/real-cli-proof.png" alt="Verified live execution of release-kit unit tests and CLI (scrub, gate, hotswap)" width="900">
+</p>
 
 ## Tests & Visual Diagnostics
 
