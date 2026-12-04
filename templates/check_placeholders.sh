@@ -109,16 +109,35 @@ PY
 else
   scan "unfilled {{PLACEHOLDER}}" '\{\{[A-Za-z_][^}]*\}\}'
 fi
-# F2: extract each home path with -o, then drop the generic names (same list as the scrubber's _SAFE_HOME, any case,
-# whole path component).  A line with one generic and one real path still reports the real one.
-home_keys=$(grep -RInoE "${EXCL[@]}" -e '/(Users|home|USERS|HOME)/[A-Za-z0-9_][A-Za-z0-9_.-]*/' . 2>/dev/null \
-  | grep -vEi ':/(Users|home)/(user|you|name|username|yourname|example|runner|shared|me|someone|foo|bar|test|guest)/$' \
-  | cut -d: -f1,2 | sort -u | head -50)
-# Report the WHOLE line (as every other rule does) so CHECK_PLACEHOLDERS_IGNORE_FILE keeps its whole-line meaning.
-home_hits=$(printf '%s\n' "$home_keys" | while IFS= read -r key; do
-  [ -n "$key" ] || continue
-  printf '%s:%s\n' "$key" "$(sed -n "${key##*:}p" "${key%:*}")"
-done | filter_ignored | head -20)
+# F2: scan for home paths and drop generic names (same list as the scrubber's _SAFE_HOME, any case, whole path
+# component).  A line with one generic and one real path still reports the real one, and the WHOLE line is printed
+# (so CHECK_PLACEHOLDERS_IGNORE_FILE keeps its whole-line meaning) without passing filenames through sed.
+home_hits=$(python3 - <<'PY' 2>/dev/null | filter_ignored | head -20
+import os, re
+pat = re.compile(r"/(?:Users|home|USERS|HOME)/([A-Za-z0-9_][A-Za-z0-9_.-]*)/")
+safe = {"user", "you", "name", "username", "yourname", "example", "runner",
+        "shared", "me", "someone", "foo", "bar", "test", "guest"}
+skip_dirs = {".git", "node_modules", "templates"}
+skip_names = {"check_placeholders.sh", "ci.yml"}
+for d, dirs, files in os.walk("."):
+    dirs[:] = sorted(x for x in dirs if x not in skip_dirs)
+    for f in sorted(files):
+        if f in skip_names:
+            continue
+        p = os.path.join(d, f)
+        try:
+            with open(p, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if b"\x00" in raw:
+            continue
+        rel = os.path.relpath(p, ".")
+        for i, line in enumerate(raw.decode("utf-8", "replace").split("\n"), 1):
+            if any(m.group(1).lower() not in safe for m in pat.finditer(line)):
+                print("%s:%d:%s" % (rel, i, line))
+PY
+)
 if [ -n "$home_hits" ]; then echo "FAIL: private home paths"; echo "$home_hits"; fail=1; fi
 # Optional caller-supplied rule (kept out of this file so the kit names no private project).
 if [ -n "${CHECK_PLACEHOLDERS_EXTRA_REGEX:-}" ]; then scan "custom private pattern" "$CHECK_PLACEHOLDERS_EXTRA_REGEX"; fi

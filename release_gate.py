@@ -490,12 +490,19 @@ def scan_blob(data, name, ctx, report, depth=0, label_for_member=None):
                     (zi.file_size > (1 << 20) and zi.compress_size and zi.file_size / zi.compress_size > MAX_RATIO):
                 report("CARRIER", tag + ":member too large or suspicious ratio", 0)
                 continue
+            limit = min(MAX_MEMBER_BYTES, max(ctx.budget, 0))
             try:
-                content = zf.read(zi)
-            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error):
+                with zf.open(zi) as fh:
+                    content = fh.read(limit + 1)
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError):
                 report("CARRIER", tag + ":unreadable member", 0)
                 continue
-            ctx.budget -= len(content)
+            actual = len(content)
+            if actual > limit or \
+                    (actual > (1 << 20) and zi.compress_size and actual / zi.compress_size > MAX_RATIO):
+                report("CARRIER", tag + ":member too large or suspicious ratio", 0)
+                continue
+            ctx.budget -= actual
             # Author metadata of office documents / odf lives in these well-known members.
             if zi.filename in ("docProps/core.xml", "docProps/app.xml", "meta.xml"):
                 _check_office_meta(content, ctx, lambda c, d, ln: report(c, d, 0))

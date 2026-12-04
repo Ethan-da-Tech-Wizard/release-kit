@@ -307,6 +307,24 @@ class TestPlaceholderScriptExtra(unittest.TestCase):
         (d / "b.md").write_text("key = sk-" + "A" * 24 + "\n")
         self.assertEqual(self.run_script(d).returncode, 1)
 
+    def test_colon_filename_cannot_inject_sed_commands(self):
+        """Regression: filenames containing ':' and GNU sed 'e' commands must never execute commands."""
+        d = self.e.tmp / "sedinj"
+        d.mkdir()
+        canary = d / "pwned_canary"
+        evil_name = "a:1e touch pwned_canary #.txt"
+        (d / evil_name).write_text("path /Users/jdoe/secret/\n")
+        r = self.run_script(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("private home paths", r.stdout)
+        self.assertFalse(canary.exists(), "filename triggered command execution!")
+        # Whole-line ignore file still works for home path hits
+        ign = self.e.tmp / "ignore.txt"
+        ign.write_text("path /Users/jdoe/secret/\n")
+        r2 = self.run_script(d, {"CHECK_PLACEHOLDERS_IGNORE_FILE": str(ign)})
+        self.assertEqual(r2.returncode, 0)
+        self.assertFalse(canary.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

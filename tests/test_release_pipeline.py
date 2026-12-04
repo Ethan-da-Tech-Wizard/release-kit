@@ -19,6 +19,7 @@ import json
 import os
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -347,6 +348,59 @@ class TestCarriers(PipelineBase):
             self.assertIn("CARRIER[gzip expands beyond the size cap]", self.cats(self.check()))
         finally:
             release_gate.MAX_MEMBER_BYTES = old
+
+    def test_zip_bomb_spoofed_file_size_is_capped(self):
+        """Regression: a ZIP member whose header file_size is spoofed small must still be capped on streaming read."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("bomb.bin", b"\0" * (2 * 1024 * 1024))
+        raw = bytearray(buf.getvalue())
+        # Spoof uncompressed size in both the local file header (offset 22) and central directory header (cd+24)
+        self.assertEqual(raw[0:4], b"PK\x03\x04")
+        cd = raw.index(b"PK\x01\x02")
+        struct.pack_into("<I", raw, 22, 16)
+        struct.pack_into("<I", raw, cd + 24, 16)
+        with zipfile.ZipFile(io.BytesIO(raw)) as zcheck:
+            self.assertEqual(zcheck.infolist()[0].file_size, 16)
+
+        old_member = release_gate.MAX_MEMBER_BYTES
+        old_total = release_gate.MAX_TOTAL_BYTES
+        release_gate.MAX_MEMBER_BYTES = 64 * 1024
+        try:
+            (self.comp / "spoofed.zip").write_bytes(bytes(raw))
+            cats = self.cats(self.check())
+            # Python <=3.13 streams past spoofed file_size and hits our limit+1 cap;
+            # Python 3.14+ also enforces ZipExtFile._left and raises BadZipFile (unreadable member).
+            self.assertTrue(
+                "CARRIER[member#1:member too large or suspicious ratio]" in cats
+                or "CARRIER[member#1:unreadable member]" in cats,
+                cats,
+            )
+            # Directly verify bounded fh.read(limit + 1) rejects oversized decompressed streams on all Python versions
+            read_sizes = []
+            orig_open = zipfile.ZipFile.open
+
+            def fake_open(zf_self, name, *args, **kwargs):
+                class _OversizedStream(io.BytesIO):
+                    def read(self, n=-1):
+                        read_sizes.append(n)
+                        return super().read(n)
+                return _OversizedStream(b"\0" * (2 * 1024 * 1024))
+
+            zipfile.ZipFile.open = fake_open
+            try:
+                self.assertIn("CARRIER[member#1:member too large or suspicious ratio]", self.cats(self.check()))
+                self.assertEqual(read_sizes[-1], 64 * 1024 + 1)
+                # Also enforce remaining ctx.budget when MAX_MEMBER_BYTES is larger than MAX_TOTAL_BYTES
+                release_gate.MAX_MEMBER_BYTES = 4 * 1024 * 1024
+                release_gate.MAX_TOTAL_BYTES = 32 * 1024
+                self.assertIn("CARRIER[member#1:member too large or suspicious ratio]", self.cats(self.check()))
+                self.assertEqual(read_sizes[-1], 32 * 1024 + 1)
+            finally:
+                zipfile.ZipFile.open = orig_open
+        finally:
+            release_gate.MAX_MEMBER_BYTES = old_member
+            release_gate.MAX_TOTAL_BYTES = old_total
 
     def test_sqlite_flagged_and_strings_scanned(self):
         db = self.comp / "d.sqlite"
